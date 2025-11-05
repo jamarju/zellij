@@ -628,3 +628,78 @@ const NOUNS: &[&'static str] = &[
     "yak",
     "zebra",
 ];
+
+// Environment variable tracking
+pub const DEFAULT_UPDATE_ENVIRONMENT: &[&str] = &[
+    "DISPLAY",
+    "SSH_ASKPASS",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "SSH_CONNECTION",
+    "WINDOWID",
+    "XAUTHORITY",
+];
+
+pub fn capture_environment_variables() -> HashMap<String, Option<String>> {
+    let mut env_vars = HashMap::new();
+    for var_name in DEFAULT_UPDATE_ENVIRONMENT {
+        let value = std::env::var(var_name).ok();
+        env_vars.insert(var_name.to_string(), value);
+    }
+    env_vars
+}
+
+pub fn read_session_environment(
+    session_name: &str,
+) -> io::Result<HashMap<String, Option<String>>> {
+    use crate::consts::session_environment_file_name;
+    let env_file = session_environment_file_name(session_name);
+    let content = fs::read_to_string(env_file)?;
+
+    let mut env = HashMap::new();
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(key) = trimmed.strip_prefix('-') {
+            // Unset variable
+            env.insert(key.to_string(), None);
+        } else if let Some((key, value)) = trimmed.split_once('=') {
+            // Set variable
+            env.insert(key.to_string(), Some(value.to_string()));
+        }
+    }
+    Ok(env)
+}
+
+pub fn write_session_environment(
+    session_name: &str,
+    environment: &HashMap<String, Option<String>>,
+) -> io::Result<()> {
+    use crate::consts::session_environment_file_name;
+    use std::io::Write;
+    
+    let env_file = session_environment_file_name(session_name);
+
+    // Create parent directory if it doesn't exist
+    if let Some(parent) = env_file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let mut file = fs::File::create(&env_file)?;
+
+    // Sort keys for deterministic output (easier to debug/test)
+    let mut keys: Vec<_> = environment.keys().collect();
+    keys.sort();
+
+    for key in keys {
+        if let Some(value) = environment.get(key.as_str()).and_then(|v| v.as_ref()) {
+            writeln!(file, "{}={}", key, value)?;
+        } else {
+            writeln!(file, "-{}", key)?;
+        }
+    }
+
+    Ok(())
+}

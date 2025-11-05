@@ -137,7 +137,6 @@ pub enum ClientToServerMsg {
     FailedToStartWebServer {
         error: String,
     },
-    QuerySessionEnv,
 }
 
 // Types of messages sent from the server to the client
@@ -173,9 +172,6 @@ pub enum ServerToClientMsg {
         name: String,
     },
     ConfigFileUpdated,
-    SessionEnv {
-        environment: std::collections::HashMap<String, Option<String>>,
-    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]

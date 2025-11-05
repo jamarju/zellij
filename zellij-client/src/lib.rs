@@ -21,6 +21,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use zellij_utils::errors::FatalError;
+use zellij_utils::sessions::capture_environment_variables;
 use zellij_utils::shared::web_server_base_url;
 
 #[cfg(feature = "web_server_capability")]
@@ -136,10 +137,6 @@ impl From<ServerToClientMsg> for ClientInstruction {
             ServerToClientMsg::StartWebServer => ClientInstruction::StartWebServer,
             ServerToClientMsg::RenamedSession { name } => ClientInstruction::RenamedSession(name),
             ServerToClientMsg::ConfigFileUpdated => ClientInstruction::ConfigFileUpdated,
-            ServerToClientMsg::SessionEnv { .. } => {
-                // SessionEnv is only used by the showenv command, ignore in regular client
-                return ClientInstruction::UnblockInputThread;
-            },
         }
     }
 }
@@ -172,25 +169,6 @@ impl ErrorInstruction for ClientInstruction {
     fn error(err: String) -> Self {
         ClientInstruction::Error(err)
     }
-}
-
-const DEFAULT_UPDATE_ENVIRONMENT: &[&str] = &[
-    "DISPLAY",
-    "SSH_ASKPASS",
-    "SSH_AUTH_SOCK",
-    "SSH_AGENT_PID",
-    "SSH_CONNECTION",
-    "WINDOWID",
-    "XAUTHORITY",
-];
-
-fn capture_environment_variables() -> std::collections::HashMap<String, Option<String>> {
-    let mut env_vars = std::collections::HashMap::new();
-    for var_name in DEFAULT_UPDATE_ENVIRONMENT {
-        let value = std::env::var(var_name).ok();
-        env_vars.insert(var_name.to_string(), value);
-    }
-    env_vars
 }
 
 #[cfg(feature = "web_server_capability")]

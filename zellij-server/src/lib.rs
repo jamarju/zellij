@@ -146,7 +146,6 @@ pub enum ServerInstruction {
     SendWebClientsForbidden(ClientId),
     WebServerStarted(String), // String -> base_url
     FailedToStartWebServer(String),
-    QuerySessionEnv(ClientId),
 }
 
 impl From<&ServerInstruction> for ServerContext {
@@ -194,7 +193,6 @@ impl From<&ServerInstruction> for ServerContext {
             ServerInstruction::SendWebClientsForbidden(..) => {
                 ServerContext::SendWebClientsForbidden
             },
-            ServerInstruction::QuerySessionEnv(..) => ServerContext::QuerySessionEnv,
         }
     }
 }
@@ -498,7 +496,6 @@ pub(crate) struct SessionState {
     pipes: HashMap<String, ClientId>,                 // String => pipe_id
     watchers: HashSet<ClientId>,                      // watcher clients (read-only observers)
     last_active_client: Option<ClientId>,             // last client that sent a Key message
-    session_environment: HashMap<String, Option<String>>, // tracked environment variables
 }
 
 impl SessionState {
@@ -508,7 +505,6 @@ impl SessionState {
             pipes: HashMap::new(),
             watchers: HashSet::new(),
             last_active_client: None,
-            session_environment: HashMap::new(),
         }
     }
     pub fn new_client(&mut self) -> ClientId {
@@ -625,12 +621,6 @@ impl SessionState {
         if self.last_active_client == Some(client_id) {
             self.last_active_client = None;
         }
-    }
-    pub fn update_session_environment(&mut self, environment: HashMap<String, Option<String>>) {
-        self.session_environment.extend(environment);
-    }
-    pub fn get_session_environment(&self) -> &HashMap<String, Option<String>> {
-        &self.session_environment
     }
 }
 
@@ -785,11 +775,16 @@ pub fn start_server(mut os_input: Box<dyn ServerOsApi>, socket_path: PathBuf) {
 
                 // Use environment variables from the client
                 let client_env = cli_assets.environment.clone();
-                session_state
-                    .write()
-                    .unwrap()
-                    .update_session_environment(client_env.clone());
-                os_input.update_session_environment(client_env);
+                // Write environment to disk
+                let session_name = socket_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("default");
+                if let Err(e) =
+                    zellij_utils::sessions::write_session_environment(session_name, &client_env)
+                {
+                    log::error!("Failed to write session environment: {:?}", e);
+                }
 
                 let default_shell = runtime_config_options.default_shell.map(|shell| {
                     TerminalAction::RunCommand(RunCommand {
@@ -931,7 +926,16 @@ pub fn start_server(mut os_input: Box<dyn ServerOsApi>, socket_path: PathBuf) {
 
                 // Use environment variables from the client
                 let client_env = cli_assets.environment.clone();
-                eprintln!("[AttachClient] Received environment from client: {:?}", client_env);
+                // Write environment to disk
+                let session_name = socket_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("default");
+                if let Err(e) =
+                    zellij_utils::sessions::write_session_environment(session_name, &client_env)
+                {
+                    log::error!("Failed to write session environment: {:?}", e);
+                }
                 session_state
                     .write()
                     .unwrap()
@@ -1649,19 +1653,6 @@ pub fn start_server(mut os_input: Box<dyn ServerOsApi>, socket_path: PathBuf) {
                     .senders
                     .send_to_plugin(PluginInstruction::FailedToStartWebServer(error))
                     .unwrap();
-            },
-            ServerInstruction::QuerySessionEnv(client_id) => {
-                let environment = session_state
-                    .read()
-                    .unwrap()
-                    .session_environment
-                    .clone();
-                send_to_client!(
-                    client_id,
-                    os_input,
-                    ServerToClientMsg::SessionEnv { environment },
-                    session_state
-                );
             },
         }
     }

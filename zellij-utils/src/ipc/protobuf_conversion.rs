@@ -6,8 +6,8 @@ use crate::{
         ConnStatusMsg, ConnectedMsg, DetachSessionMsg, ExitMsg, ExitReason as ProtoExitReason,
         FailedToStartWebServerMsg, FirstClientConnectedMsg, ForegroundColorMsg,
         InputMode as ProtoInputMode, KeyMsg, KillSessionMsg, LogErrorMsg, LogMsg,
-        QuerySessionEnvMsg, QueryTerminalSizeMsg, RenamedSessionMsg, RenderMsg,
-        ServerToClientMsg as ProtoServerToClientMsg, SessionEnvMsg, StartWebServerMsg, SwitchSessionMsg,
+        QueryTerminalSizeMsg, RenamedSessionMsg, RenderMsg,
+        ServerToClientMsg as ProtoServerToClientMsg, StartWebServerMsg, SwitchSessionMsg,
         TerminalPixelDimensionsMsg, TerminalResizeMsg, UnblockCliPipeInputMsg,
         UnblockInputThreadMsg, WebServerStartedMsg,
     },
@@ -110,9 +110,6 @@ impl From<ClientToServerMsg> for ProtoClientToServerMsg {
                 client_to_server_msg::Message::FailedToStartWebServer(FailedToStartWebServerMsg {
                     error,
                 })
-            },
-            ClientToServerMsg::QuerySessionEnv => {
-                client_to_server_msg::Message::QuerySessionEnv(QuerySessionEnvMsg {})
             },
         };
 
@@ -227,9 +224,6 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                     error: failed.error,
                 })
             },
-            Some(client_to_server_msg::Message::QuerySessionEnv(_)) => {
-                Ok(ClientToServerMsg::QuerySessionEnv)
-            },
             None => Err(anyhow!("Empty ClientToServerMsg message")),
         }
     }
@@ -291,21 +285,6 @@ impl From<ServerToClientMsg> for ProtoServerToClientMsg {
             },
             ServerToClientMsg::ConfigFileUpdated => {
                 server_to_client_msg::Message::ConfigFileUpdated(ConfigFileUpdatedMsg {})
-            },
-            ServerToClientMsg::SessionEnv { environment } => {
-                server_to_client_msg::Message::SessionEnv(SessionEnvMsg {
-                    environment: environment
-                        .into_iter()
-                        .map(|(k, v)| {
-                            (
-                                k,
-                                crate::client_server_contract::client_server_contract::EnvironmentVariable {
-                                    value: v,
-                                },
-                            )
-                        })
-                        .collect(),
-                })
             },
         };
 
@@ -388,15 +367,6 @@ impl TryFrom<ProtoServerToClientMsg> for ServerToClientMsg {
             },
             Some(server_to_client_msg::Message::ConfigFileUpdated(_)) => {
                 Ok(ServerToClientMsg::ConfigFileUpdated)
-            },
-            Some(server_to_client_msg::Message::SessionEnv(env)) => {
-                Ok(ServerToClientMsg::SessionEnv {
-                    environment: env
-                        .environment
-                        .into_iter()
-                        .map(|(k, v)| (k, v.value))
-                        .collect(),
-                })
             },
             None => Err(anyhow!("Empty ServerToClientMsg message")),
         }

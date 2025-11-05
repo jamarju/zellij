@@ -23,12 +23,14 @@ use zellij_utils::{
     channels,
     channels::TrySendError,
     data::Palette,
+    envs,
     errors::prelude::*,
     input::command::{RunCommand, TerminalAction},
     ipc::{
         ClientToServerMsg, ExitReason, IpcReceiverWithContext, IpcSenderWithContext,
         ServerToClientMsg,
     },
+    sessions::read_session_environment,
     shared::default_palette,
 };
 
@@ -642,8 +644,11 @@ impl ServerOsApi for ServerOsInputOutput {
                     .to_anyhow()
                     .with_context(err_context)?
                     .insert(terminal_id, None);
-                let session_env = self.get_session_environment();
-                eprintln!("[spawn_terminal] Using session environment: {:?}", session_env);
+                // Read environment from file
+                let session_env = envs::get_session_name()
+                    .ok()
+                    .and_then(|name| read_session_environment(&name).ok())
+                    .unwrap_or_default();
                 spawn_terminal(
                     terminal_action,
                     orig_termios.clone(),
@@ -891,7 +896,11 @@ impl ServerOsApi for ServerOsInputOutput {
         quit_cb: Box<dyn Fn(PaneId, Option<i32>, RunCommand) + Send>, // u32 is the exit status
     ) -> Result<(RawFd, RawFd)> {
         let default_editor = None; // no need for a default editor when running an explicit command
-        let session_env = self.get_session_environment();
+        // Read environment from file
+        let session_env = envs::get_session_name()
+            .ok()
+            .and_then(|name| read_session_environment(&name).ok())
+            .unwrap_or_default();
         self.orig_termios
             .lock()
             .to_anyhow()

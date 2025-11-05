@@ -1018,9 +1018,8 @@ fn escape_for_shell(value: &str) -> String {
 }
 
 pub fn show_env(shell: bool, variable: Option<String>) {
-    use zellij_utils::{envs, consts::ZELLIJ_SOCK_DIR, ipc::{ClientToServerMsg, ServerToClientMsg}};
-    use zellij_utils::ipc::IpcSenderWithContext;
-    use interprocess::local_socket::LocalSocketStream;
+    use zellij_utils::envs;
+    use zellij_utils::sessions::read_session_environment;
 
     // Check if we're inside a zellij session
     let session_name = match envs::get_session_name() {
@@ -1035,45 +1034,13 @@ pub fn show_env(shell: bool, variable: Option<String>) {
         }
     };
 
-    // Connect to the session socket
-    let mut sock_dir = ZELLIJ_SOCK_DIR.clone();
-    sock_dir.push(&session_name);
-
-    let socket = match LocalSocketStream::connect(sock_dir.to_str().unwrap()) {
-        Ok(sock) => sock,
+    // Read environment from file
+    let environment = match read_session_environment(&session_name) {
+        Ok(env) => env,
         Err(e) => {
-            eprintln!("Error: Failed to connect to session: {}", e);
+            eprintln!("Error: Failed to read session environment: {}", e);
+            eprintln!("The session may not have been attached with environment tracking enabled.");
             process::exit(1);
-        }
-    };
-
-    let mut sender: IpcSenderWithContext<ClientToServerMsg> = IpcSenderWithContext::new(socket);
-
-    // Send QuerySessionEnv message
-    if let Err(e) = sender.send_client_msg(ClientToServerMsg::QuerySessionEnv) {
-        eprintln!("Error: Failed to query session environment: {}", e);
-        process::exit(1);
-    }
-
-    // Receive SessionEnv response
-    let mut receiver: zellij_utils::ipc::IpcReceiverWithContext<ServerToClientMsg> = sender.get_receiver();
-    let environment = loop {
-        match receiver.recv_server_msg() {
-            Some((ServerToClientMsg::SessionEnv { environment }, _)) => {
-                break environment;
-            }
-            Some((ServerToClientMsg::UnblockInputThread, _)) => {
-                // Ignore UnblockInputThread messages and continue waiting
-                continue;
-            }
-            Some((other, _)) => {
-                eprintln!("Error: Unexpected response from server: {:?}", other);
-                process::exit(1);
-            }
-            None => {
-                eprintln!("Error: Failed to receive environment from server");
-                process::exit(1);
-            }
         }
     };
 
@@ -1100,17 +1067,8 @@ pub fn show_env(shell: bool, variable: Option<String>) {
         }
     } else {
         // Show all tracked variables
-        let tracked_vars = [
-            "DISPLAY",
-            "SSH_ASKPASS",
-            "SSH_AUTH_SOCK",
-            "SSH_AGENT_PID",
-            "SSH_CONNECTION",
-            "WINDOWID",
-            "XAUTHORITY",
-        ];
-
-        for var_name in &tracked_vars {
+        use zellij_utils::sessions::DEFAULT_UPDATE_ENVIRONMENT;
+        for var_name in DEFAULT_UPDATE_ENVIRONMENT {
             if let Some(Some(value)) = environment.get(*var_name) {
                 if shell {
                     println!(
