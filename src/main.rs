@@ -189,6 +189,8 @@ fn main() {
     })) = opts.command
     {
         commands::list_sessions(no_formatting, short, reverse);
+    } else if let Some(Command::Sessions(Sessions::ShowEnv { shell, variable })) = opts.command {
+        commands::show_env(shell, variable);
     } else if let Some(Command::Sessions(Sessions::ListAliases)) = opts.command {
         commands::list_aliases(opts);
     } else if let Some(Command::Sessions(Sessions::Watch { ref session_name })) = opts.command {

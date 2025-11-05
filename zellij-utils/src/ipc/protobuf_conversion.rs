@@ -6,8 +6,8 @@ use crate::{
         ConnStatusMsg, ConnectedMsg, DetachSessionMsg, ExitMsg, ExitReason as ProtoExitReason,
         FailedToStartWebServerMsg, FirstClientConnectedMsg, ForegroundColorMsg,
         InputMode as ProtoInputMode, KeyMsg, KillSessionMsg, LogErrorMsg, LogMsg,
-        QueryTerminalSizeMsg, RenamedSessionMsg, RenderMsg,
-        ServerToClientMsg as ProtoServerToClientMsg, StartWebServerMsg, SwitchSessionMsg,
+        QuerySessionEnvMsg, QueryTerminalSizeMsg, RenamedSessionMsg, RenderMsg,
+        ServerToClientMsg as ProtoServerToClientMsg, SessionEnvMsg, StartWebServerMsg, SwitchSessionMsg,
         TerminalPixelDimensionsMsg, TerminalResizeMsg, UnblockCliPipeInputMsg,
         UnblockInputThreadMsg, WebServerStartedMsg,
     },
@@ -110,6 +110,9 @@ impl From<ClientToServerMsg> for ProtoClientToServerMsg {
                 client_to_server_msg::Message::FailedToStartWebServer(FailedToStartWebServerMsg {
                     error,
                 })
+            },
+            ClientToServerMsg::QuerySessionEnv => {
+                client_to_server_msg::Message::QuerySessionEnv(QuerySessionEnvMsg {})
             },
         };
 
@@ -224,6 +227,9 @@ impl TryFrom<ProtoClientToServerMsg> for ClientToServerMsg {
                     error: failed.error,
                 })
             },
+            Some(client_to_server_msg::Message::QuerySessionEnv(_)) => {
+                Ok(ClientToServerMsg::QuerySessionEnv)
+            },
             None => Err(anyhow!("Empty ClientToServerMsg message")),
         }
     }
@@ -285,6 +291,21 @@ impl From<ServerToClientMsg> for ProtoServerToClientMsg {
             },
             ServerToClientMsg::ConfigFileUpdated => {
                 server_to_client_msg::Message::ConfigFileUpdated(ConfigFileUpdatedMsg {})
+            },
+            ServerToClientMsg::SessionEnv { environment } => {
+                server_to_client_msg::Message::SessionEnv(SessionEnvMsg {
+                    environment: environment
+                        .into_iter()
+                        .map(|(k, v)| {
+                            (
+                                k,
+                                crate::client_server_contract::client_server_contract::EnvironmentVariable {
+                                    value: v,
+                                },
+                            )
+                        })
+                        .collect(),
+                })
             },
         };
 
@@ -367,6 +388,15 @@ impl TryFrom<ProtoServerToClientMsg> for ServerToClientMsg {
             },
             Some(server_to_client_msg::Message::ConfigFileUpdated(_)) => {
                 Ok(ServerToClientMsg::ConfigFileUpdated)
+            },
+            Some(server_to_client_msg::Message::SessionEnv(env)) => {
+                Ok(ServerToClientMsg::SessionEnv {
+                    environment: env
+                        .environment
+                        .into_iter()
+                        .map(|(k, v)| (k, v.value))
+                        .collect(),
+                })
             },
             None => Err(anyhow!("Empty ServerToClientMsg message")),
         }
@@ -506,6 +536,18 @@ impl From<crate::input::cli_assets::CliAssets>
             max_panes: cli_assets.max_panes.map(|m| m as u32),
             force_run_layout_commands: cli_assets.force_run_layout_commands,
             cwd: cli_assets.cwd.map(|p| p.to_string_lossy().to_string()),
+            environment: cli_assets
+                .environment
+                .into_iter()
+                .map(|(k, v)| {
+                    (
+                        k,
+                        crate::client_server_contract::client_server_contract::EnvironmentVariable {
+                            value: v,
+                        },
+                    )
+                })
+                .collect(),
         }
     }
 }
@@ -535,6 +577,11 @@ impl TryFrom<crate::client_server_contract::client_server_contract::CliAssets>
             max_panes: cli_assets.max_panes.map(|m| m as usize),
             force_run_layout_commands: cli_assets.force_run_layout_commands,
             cwd: cli_assets.cwd.map(PathBuf::from),
+            environment: cli_assets
+                .environment
+                .into_iter()
+                .map(|(k, v)| (k, v.value))
+                .collect(),
         })
     }
 }

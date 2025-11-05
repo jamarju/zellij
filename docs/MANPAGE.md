@@ -289,6 +289,72 @@ ZELLIJ_CONFIG_FILE
 ZELLIJ_CONFIG_DIR
   Path of the Zellij config directory.
 
+ENVIRONMENT VARIABLE TRACKING
+------------------------------
+
+Zellij tracks certain environment variables from the shell where it is launched
+or attached. When attaching to an existing session, Zellij captures these
+variables from the attaching shell and applies them to any new panes created
+within the session. This is similar to tmux's `update-environment` feature and
+solves common issues with SSH agents and X11 forwarding when reconnecting to
+long-running sessions.
+
+The following variables are tracked:
+* DISPLAY
+* SSH_ASKPASS
+* SSH_AUTH_SOCK
+* SSH_AGENT_PID
+* SSH_CONNECTION
+* WINDOWID
+* XAUTHORITY
+
+For example, when SSH agent forwarding creates a new socket at `/tmp/agent.2`
+and you reattach to a session, any new panes will use the updated socket path.
+However, panes that existed before reattaching will still reference the old
+socket path from when they were created.
+
+The **showenv** subcommand allows existing shells to query and update their
+environment variables to match the values captured during the most recent
+attachment.
+
+To view all tracked variables:
+```
+zellij showenv
+```
+
+To view a specific variable:
+```
+zellij showenv SSH_AUTH_SOCK
+```
+
+To output in shell-evaluable format:
+```
+zellij showenv -s
+```
+
+Example shell integration to automatically update existing shells:
+```bash
+# For zsh (.zshrc)
+refresh_zellij_env() {
+  if [ -n "$ZELLIJ" ]; then
+    eval "$(zellij showenv -s 2>/dev/null)"
+  fi
+}
+precmd_functions+=(refresh_zellij_env)
+
+# For bash (.bashrc)
+refresh_zellij_env() {
+  if [ -n "$ZELLIJ" ]; then
+    eval "$(zellij showenv -s 2>/dev/null)"
+  fi
+}
+PROMPT_COMMAND="refresh_zellij_env${PROMPT_COMMAND:+;$PROMPT_COMMAND}"
+```
+
+With this integration, your shell's environment will be updated before each
+prompt, ensuring that tools like SSH and X11 applications continue to work
+after reattaching to a session.
+
 
 
 NOTES

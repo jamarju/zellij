@@ -419,6 +419,16 @@ impl RemoteTerminal {
         channel.flush().unwrap();
         std::thread::sleep(std::time::Duration::from_secs(1)); // wait until Zellij stops parsing startup ANSI codes from the terminal STDIN
     }
+    pub fn showenv(&mut self, var_name: &str, shell_mode: bool) {
+        let mut channel = self.channel.lock().unwrap();
+        let flag = if shell_mode { "-s " } else { "" };
+        channel
+            .write_all(
+                format!("{} showenv {}{}\n", ZELLIJ_EXECUTABLE_LOCATION, flag, var_name).as_bytes(),
+            )
+            .unwrap();
+        channel.flush().unwrap();
+    }
     pub fn send_command_through_the_cli(&mut self, command: &str) {
         let mut channel = self.channel.lock().unwrap();
         channel

@@ -136,6 +136,10 @@ impl From<ServerToClientMsg> for ClientInstruction {
             ServerToClientMsg::StartWebServer => ClientInstruction::StartWebServer,
             ServerToClientMsg::RenamedSession { name } => ClientInstruction::RenamedSession(name),
             ServerToClientMsg::ConfigFileUpdated => ClientInstruction::ConfigFileUpdated,
+            ServerToClientMsg::SessionEnv { .. } => {
+                // SessionEnv is only used by the showenv command, ignore in regular client
+                return ClientInstruction::UnblockInputThread;
+            },
         }
     }
 }
@@ -168,6 +172,25 @@ impl ErrorInstruction for ClientInstruction {
     fn error(err: String) -> Self {
         ClientInstruction::Error(err)
     }
+}
+
+const DEFAULT_UPDATE_ENVIRONMENT: &[&str] = &[
+    "DISPLAY",
+    "SSH_ASKPASS",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "SSH_CONNECTION",
+    "WINDOWID",
+    "XAUTHORITY",
+];
+
+fn capture_environment_variables() -> std::collections::HashMap<String, Option<String>> {
+    let mut env_vars = std::collections::HashMap::new();
+    for var_name in DEFAULT_UPDATE_ENVIRONMENT {
+        let value = std::env::var(var_name).ok();
+        env_vars.insert(var_name.to_string(), value);
+    }
+    env_vars
 }
 
 #[cfg(feature = "web_server_capability")]
@@ -661,6 +684,7 @@ pub fn start_client(
                 max_panes: cli_args.max_panes,
                 force_run_layout_commands: false,
                 cwd: None,
+                environment: capture_environment_variables(),
             };
             (
                 ClientToServerMsg::AttachClient {
@@ -701,6 +725,7 @@ pub fn start_client(
                 max_panes: cli_args.max_panes,
                 force_run_layout_commands: force_run_commands,
                 cwd,
+                environment: capture_environment_variables(),
             };
 
             os_input.update_session_name(name);
@@ -751,6 +776,7 @@ pub fn start_client(
                 max_panes: cli_args.max_panes,
                 force_run_layout_commands: false,
                 cwd: layout_cwd,
+                environment: capture_environment_variables(),
             };
 
             os_input.update_session_name(name);
@@ -1134,6 +1160,7 @@ pub fn start_server_detached(
                 max_panes: cli_args.max_panes,
                 force_run_layout_commands: force_run_commands,
                 cwd,
+                environment: capture_environment_variables(),
             };
 
             os_input.update_session_name(name);
@@ -1185,6 +1212,7 @@ pub fn start_server_detached(
                 max_panes: cli_args.max_panes,
                 force_run_layout_commands: false,
                 cwd: layout_cwd,
+                environment: capture_environment_variables(),
             };
 
             os_input.update_session_name(name);

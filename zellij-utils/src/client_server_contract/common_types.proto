@@ -594,6 +594,11 @@ message CliAssets {
   optional uint32 max_panes = 9;
   bool force_run_layout_commands = 10;
   optional string cwd = 11;
+  map<string, EnvironmentVariable> environment = 12;
+}
+
+message EnvironmentVariable {
+  optional string value = 1;
 }
 
 message LayoutInfo {

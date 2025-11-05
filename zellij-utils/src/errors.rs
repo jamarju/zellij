@@ -520,6 +520,7 @@ pub enum ServerContext {
     WebServerStarted,
     FailedToStartWebServer,
     SendWebClientsForbidden,
+    QuerySessionEnv,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

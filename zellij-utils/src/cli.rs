@@ -531,6 +531,16 @@ tail -f /tmp/my-live-logfile | zellij pipe --name logs --plugin https://example.
         #[clap(short('c'), long, value_parser, display_order(4))]
         plugin_configuration: Option<PluginUserConfiguration>,
     },
+    /// Show environment variables tracked by the session
+    #[clap(visible_alias = "showenv")]
+    ShowEnv {
+        /// Output in shell-evaluable format
+        #[clap(short, long, value_parser, takes_value(false), default_value("false"))]
+        shell: bool,
+        /// Show a specific variable
+        #[clap(value_parser)]
+        variable: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand, Clone, Serialize, Deserialize)]

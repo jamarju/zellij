@@ -40,6 +40,7 @@ fn get_cwd() {
         client_senders: Arc::default(),
         terminal_id_to_raw_fd: Arc::default(),
         cached_resizes: Arc::default(),
+        session_environment: Arc::new(Mutex::new(HashMap::new())),
     };
 
     let pid = nix::unistd::getpid();

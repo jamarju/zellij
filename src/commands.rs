@@ -1000,3 +1000,136 @@ pub fn get_config_options_from_cli_args(opts: &CliArgs) -> Result<Options, Strin
         .map(|(_, _, config_options, _, _)| config_options)
         .map_err(|e| e.to_string())
 }
+
+/// Escape special characters for shell evaluation in double quotes.
+/// POSIX shells interpret: $ ` " \ inside double quotes.
+fn escape_for_shell(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() * 2);
+    for c in value.chars() {
+        match c {
+            '$' | '`' | '"' | '\\' => {
+                escaped.push('\\');
+                escaped.push(c);
+            }
+            _ => escaped.push(c),
+        }
+    }
+    escaped
+}
+
+pub fn show_env(shell: bool, variable: Option<String>) {
+    use zellij_utils::{envs, consts::ZELLIJ_SOCK_DIR, ipc::{ClientToServerMsg, ServerToClientMsg}};
+    use zellij_utils::ipc::IpcSenderWithContext;
+    use interprocess::local_socket::LocalSocketStream;
+
+    // Check if we're inside a zellij session
+    let session_name = match envs::get_session_name() {
+        Ok(name) => name,
+        Err(_) => {
+            eprintln!("Error: showenv must be run from inside a zellij session");
+            eprintln!(
+                "Environment variables are tracked at the session level and applied to new panes."
+            );
+            eprintln!("To see the current environment, run this command from within zellij.");
+            process::exit(1);
+        }
+    };
+
+    // Connect to the session socket
+    let mut sock_dir = ZELLIJ_SOCK_DIR.clone();
+    sock_dir.push(&session_name);
+
+    let socket = match LocalSocketStream::connect(sock_dir.to_str().unwrap()) {
+        Ok(sock) => sock,
+        Err(e) => {
+            eprintln!("Error: Failed to connect to session: {}", e);
+            process::exit(1);
+        }
+    };
+
+    let mut sender: IpcSenderWithContext<ClientToServerMsg> = IpcSenderWithContext::new(socket);
+
+    // Send QuerySessionEnv message
+    if let Err(e) = sender.send_client_msg(ClientToServerMsg::QuerySessionEnv) {
+        eprintln!("Error: Failed to query session environment: {}", e);
+        process::exit(1);
+    }
+
+    // Receive SessionEnv response
+    let mut receiver: zellij_utils::ipc::IpcReceiverWithContext<ServerToClientMsg> = sender.get_receiver();
+    let environment = loop {
+        match receiver.recv_server_msg() {
+            Some((ServerToClientMsg::SessionEnv { environment }, _)) => {
+                break environment;
+            }
+            Some((ServerToClientMsg::UnblockInputThread, _)) => {
+                // Ignore UnblockInputThread messages and continue waiting
+                continue;
+            }
+            Some((other, _)) => {
+                eprintln!("Error: Unexpected response from server: {:?}", other);
+                process::exit(1);
+            }
+            None => {
+                eprintln!("Error: Failed to receive environment from server");
+                process::exit(1);
+            }
+        }
+    };
+
+    // Format and print output
+    if let Some(ref var_name) = variable {
+        // Show specific variable
+        if let Some(Some(value)) = environment.get(var_name) {
+            if shell {
+                println!(
+                    "{}=\"{}\"; export {};",
+                    var_name,
+                    escape_for_shell(value),
+                    var_name
+                );
+            } else {
+                println!("{}={}", var_name, value);
+            }
+        } else {
+            if shell {
+                println!("unset {};", var_name);
+            } else {
+                println!("-{}", var_name);
+            }
+        }
+    } else {
+        // Show all tracked variables
+        let tracked_vars = [
+            "DISPLAY",
+            "SSH_ASKPASS",
+            "SSH_AUTH_SOCK",
+            "SSH_AGENT_PID",
+            "SSH_CONNECTION",
+            "WINDOWID",
+            "XAUTHORITY",
+        ];
+
+        for var_name in &tracked_vars {
+            if let Some(Some(value)) = environment.get(*var_name) {
+                if shell {
+                    println!(
+                        "{}=\"{}\"; export {};",
+                        var_name,
+                        escape_for_shell(value),
+                        var_name
+                    );
+                } else {
+                    println!("{}={}", var_name, value);
+                }
+            } else {
+                if shell {
+                    println!("unset {};", var_name);
+                } else {
+                    println!("-{}", var_name);
+                }
+            }
+        }
+    }
+    process::exit(0);
+}

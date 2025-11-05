@@ -21,6 +21,7 @@ message ClientToServerMsg {
     WebServerStartedMsg web_server_started = 14;
     FailedToStartWebServerMsg failed_to_start_web_server = 15;
     AttachWatcherClientMsg attach_watcher_client = 16;
+    QuerySessionEnvMsg query_session_env = 17;
   }
 }
 
@@ -95,4 +96,8 @@ message WebServerStartedMsg {
 
 message FailedToStartWebServerMsg {
   string error = 1;
+}
+
+message QuerySessionEnvMsg {
+  // Empty message - just requests the session environment
 }

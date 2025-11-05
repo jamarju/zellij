@@ -72,6 +72,25 @@ use zellij_utils::{
 
 pub type ClientId = u16;
 
+const DEFAULT_UPDATE_ENVIRONMENT: &[&str] = &[
+    "DISPLAY",
+    "SSH_ASKPASS",
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "SSH_CONNECTION",
+    "WINDOWID",
+    "XAUTHORITY",
+];
+
+fn capture_environment_variables() -> HashMap<String, Option<String>> {
+    let mut env_vars = HashMap::new();
+    for var_name in DEFAULT_UPDATE_ENVIRONMENT {
+        let value = std::env::var(var_name).ok();
+        env_vars.insert(var_name.to_string(), value);
+    }
+    env_vars
+}
+
 /// Instructions related to server-side application
 #[derive(Debug, Clone)]
 pub enum ServerInstruction {
@@ -127,6 +146,7 @@ pub enum ServerInstruction {
     SendWebClientsForbidden(ClientId),
     WebServerStarted(String), // String -> base_url
     FailedToStartWebServer(String),
+    QuerySessionEnv(ClientId),
 }
 
 impl From<&ServerInstruction> for ServerContext {
@@ -174,6 +194,7 @@ impl From<&ServerInstruction> for ServerContext {
             ServerInstruction::SendWebClientsForbidden(..) => {
                 ServerContext::SendWebClientsForbidden
             },
+            ServerInstruction::QuerySessionEnv(..) => ServerContext::QuerySessionEnv,
         }
     }
 }
@@ -477,6 +498,7 @@ pub(crate) struct SessionState {
     pipes: HashMap<String, ClientId>,                 // String => pipe_id
     watchers: HashSet<ClientId>,                      // watcher clients (read-only observers)
     last_active_client: Option<ClientId>,             // last client that sent a Key message
+    session_environment: HashMap<String, Option<String>>, // tracked environment variables
 }
 
 impl SessionState {
@@ -486,6 +508,7 @@ impl SessionState {
             pipes: HashMap::new(),
             watchers: HashSet::new(),
             last_active_client: None,
+            session_environment: HashMap::new(),
         }
     }
     pub fn new_client(&mut self) -> ClientId {
@@ -602,6 +625,12 @@ impl SessionState {
         if self.last_active_client == Some(client_id) {
             self.last_active_client = None;
         }
+    }
+    pub fn update_session_environment(&mut self, environment: HashMap<String, Option<String>>) {
+        self.session_environment.extend(environment);
+    }
+    pub fn get_session_environment(&self) -> &HashMap<String, Option<String>> {
+        &self.session_environment
     }
 }
 
@@ -754,6 +783,14 @@ pub fn start_server(mut os_input: Box<dyn ServerOsApi>, socket_path: PathBuf) {
                     is_web_client,
                 );
 
+                // Use environment variables from the client
+                let client_env = cli_assets.environment.clone();
+                session_state
+                    .write()
+                    .unwrap()
+                    .update_session_environment(client_env.clone());
+                os_input.update_session_environment(client_env);
+
                 let default_shell = runtime_config_options.default_shell.map(|shell| {
                     TerminalAction::RunCommand(RunCommand {
                         command: shell,
@@ -891,6 +928,16 @@ pub fn start_server(mut os_input: Box<dyn ServerOsApi>, socket_path: PathBuf) {
                     client_attributes.size,
                     is_web_client,
                 );
+
+                // Use environment variables from the client
+                let client_env = cli_assets.environment.clone();
+                eprintln!("[AttachClient] Received environment from client: {:?}", client_env);
+                session_state
+                    .write()
+                    .unwrap()
+                    .update_session_environment(client_env.clone());
+                os_input.update_session_environment(client_env);
+
                 let min_size = session_state
                     .read()
                     .unwrap()
@@ -1603,6 +1650,19 @@ pub fn start_server(mut os_input: Box<dyn ServerOsApi>, socket_path: PathBuf) {
                     .send_to_plugin(PluginInstruction::FailedToStartWebServer(error))
                     .unwrap();
             },
+            ServerInstruction::QuerySessionEnv(client_id) => {
+                let environment = session_state
+                    .read()
+                    .unwrap()
+                    .session_environment
+                    .clone();
+                send_to_client!(
+                    client_id,
+                    os_input,
+                    ServerToClientMsg::SessionEnv { environment },
+                    session_state
+                );
+            },
         }
     }
 
@@ -2046,4 +2106,111 @@ fn update_new_saved_config(
 pub fn get_engine() -> Engine {
     log::info!("Loading plugins using Wasmi interpreter");
     Engine::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_capture_environment_variables() {
+        // Set some test environment variables
+        std::env::set_var("SSH_AUTH_SOCK", "/tmp/test_socket");
+        std::env::set_var("DISPLAY", ":0");
+
+        let env = capture_environment_variables();
+
+        // Check that SSH_AUTH_SOCK was captured
+        assert_eq!(
+            env.get("SSH_AUTH_SOCK"),
+            Some(&Some("/tmp/test_socket".to_string()))
+        );
+
+        // Check that DISPLAY was captured
+        assert_eq!(env.get("DISPLAY"), Some(&Some(":0".to_string())));
+
+        // Check that all default variables are present in the map
+        for var in DEFAULT_UPDATE_ENVIRONMENT {
+            assert!(env.contains_key(*var));
+        }
+    }
+
+    #[test]
+    fn test_session_state_environment_tracking() {
+        let mut state = SessionState::new();
+
+        // Initial state should have empty environment
+        assert!(state.get_session_environment().is_empty());
+
+        // Update with some environment variables
+        let mut env = HashMap::new();
+        env.insert(
+            "SSH_AUTH_SOCK".to_string(),
+            Some("/tmp/agent.1".to_string()),
+        );
+        env.insert("DISPLAY".to_string(), Some(":0".to_string()));
+        env.insert("UNSET_VAR".to_string(), None);
+
+        state.update_session_environment(env.clone());
+
+        // Check that variables were stored
+        assert_eq!(
+            state.get_session_environment().get("SSH_AUTH_SOCK"),
+            Some(&Some("/tmp/agent.1".to_string()))
+        );
+        assert_eq!(
+            state.get_session_environment().get("DISPLAY"),
+            Some(&Some(":0".to_string()))
+        );
+        assert_eq!(
+            state.get_session_environment().get("UNSET_VAR"),
+            Some(&None)
+        );
+
+        // Update with new values
+        let mut new_env = HashMap::new();
+        new_env.insert(
+            "SSH_AUTH_SOCK".to_string(),
+            Some("/tmp/agent.2".to_string()),
+        );
+
+        state.update_session_environment(new_env);
+
+        // Check that SSH_AUTH_SOCK was updated
+        assert_eq!(
+            state.get_session_environment().get("SSH_AUTH_SOCK"),
+            Some(&Some("/tmp/agent.2".to_string()))
+        );
+
+        // Check that DISPLAY is still there
+        assert_eq!(
+            state.get_session_environment().get("DISPLAY"),
+            Some(&Some(":0".to_string()))
+        );
+    }
+
+    #[test]
+    fn test_default_tracked_variables() {
+        // Ensure all expected variables are in the default list
+        let expected_vars = vec![
+            "DISPLAY",
+            "SSH_ASKPASS",
+            "SSH_AUTH_SOCK",
+            "SSH_AGENT_PID",
+            "SSH_CONNECTION",
+            "WINDOWID",
+            "XAUTHORITY",
+        ];
+
+        for var in expected_vars {
+            assert!(
+                DEFAULT_UPDATE_ENVIRONMENT.contains(&var),
+                "Expected variable {} not in DEFAULT_UPDATE_ENVIRONMENT",
+                var
+            );
+        }
+
+        // Ensure we're tracking exactly 7 variables
+        assert_eq!(DEFAULT_UPDATE_ENVIRONMENT.len(), 7);
+    }
 }

@@ -7,6 +7,7 @@ use crate::{
     setup::{get_default_themes, get_theme_dir},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -22,6 +23,7 @@ pub struct CliAssets {
     pub max_panes: Option<usize>,
     pub force_run_layout_commands: bool,
     pub cwd: Option<PathBuf>,
+    pub environment: HashMap<String, Option<String>>, // environment variables from the client
 }
 
 impl CliAssets {

@@ -157,6 +157,7 @@ fn handle_openpty(
     cmd: RunCommand,
     quit_cb: Box<dyn Fn(PaneId, Option<i32>, RunCommand) + Send>, // u32 is the exit status
     terminal_id: u32,
+    session_environment: HashMap<String, Option<String>>,
 ) -> Result<(RawFd, RawFd)> {
     let err_context = |cmd: &RunCommand| {
         format!(
@@ -185,7 +186,21 @@ fn handle_openpty(
             }
             command
                 .args(&cmd.args)
-                .env("ZELLIJ_PANE_ID", &format!("{}", terminal_id))
+                .env("ZELLIJ_PANE_ID", &format!("{}", terminal_id));
+
+            // Apply session environment variables
+            for (key, value) in &session_environment {
+                match value {
+                    Some(val) => {
+                        command.env(key, val);
+                    },
+                    None => {
+                        command.env_remove(key);
+                    },
+                }
+            }
+
+            command
                 .pre_exec(move || -> std::io::Result<()> {
                     if libc::login_tty(pid_secondary) != 0 {
                         panic!("failed to set controlling terminal");
@@ -226,18 +241,26 @@ fn handle_terminal(
     orig_termios: Option<termios::Termios>,
     quit_cb: Box<dyn Fn(PaneId, Option<i32>, RunCommand) + Send>,
     terminal_id: u32,
+    session_environment: HashMap<String, Option<String>>,
 ) -> Result<(RawFd, RawFd)> {
     let err_context = || "failed to spawn child terminal".to_string();
 
     // Create a pipe to allow the child the communicate the shell's pid to its
     // parent.
     match openpty(None, &orig_termios) {
-        Ok(open_pty_res) => handle_openpty(open_pty_res, cmd, quit_cb, terminal_id),
+        Ok(open_pty_res) => {
+            handle_openpty(open_pty_res, cmd, quit_cb, terminal_id, session_environment)
+        },
         Err(e) => match failover_cmd {
-            Some(failover_cmd) => {
-                handle_terminal(failover_cmd, None, orig_termios, quit_cb, terminal_id)
-                    .with_context(err_context)
-            },
+            Some(failover_cmd) => handle_terminal(
+                failover_cmd,
+                None,
+                orig_termios,
+                quit_cb,
+                terminal_id,
+                session_environment,
+            )
+            .with_context(err_context),
             None => Err::<(i32, i32), _>(e)
                 .context("failed to start pty")
                 .with_context(err_context)
@@ -285,6 +308,7 @@ fn spawn_terminal(
     quit_cb: Box<dyn Fn(PaneId, Option<i32>, RunCommand) + Send>, // u32 is the exit_status
     default_editor: Option<PathBuf>,
     terminal_id: u32,
+    session_environment: HashMap<String, Option<String>>,
 ) -> Result<(RawFd, RawFd)> {
     // returns the terminal_id, the primary fd and the
     // secondary fd
@@ -353,7 +377,14 @@ fn spawn_terminal(
         None
     };
 
-    handle_terminal(cmd, failover_cmd, orig_termios, quit_cb, terminal_id)
+    handle_terminal(
+        cmd,
+        failover_cmd,
+        orig_termios,
+        quit_cb,
+        terminal_id,
+        session_environment,
+    )
 }
 
 // The ClientSender is in charge of sending messages to the client on a special thread
@@ -434,6 +465,7 @@ pub struct ServerOsInputOutput {
     // a command pane with a
     // non-existing command)
     cached_resizes: Arc<Mutex<Option<BTreeMap<u32, (u16, u16, Option<u16>, Option<u16>)>>>>, // <terminal_id, (cols, rows, width_in_pixels, height_in_pixels)>
+    session_environment: Arc<Mutex<HashMap<String, Option<String>>>>, // tracked environment variables
 }
 
 // async fn in traits is not supported by rust, so dtolnay's excellent async_trait macro is being
@@ -487,6 +519,10 @@ pub trait ServerOsApi: Send + Sync {
     // reserves a terminal id without actually opening a terminal
     fn reserve_terminal_id(&self) -> Result<u32> {
         unimplemented!()
+    }
+    // Update session environment variables
+    fn update_session_environment(&self, _env: HashMap<String, Option<String>>) {
+        // Default no-op implementation
     }
     /// Read bytes from the standard output of the virtual terminal referred to by `fd`.
     fn read_from_tty_stdout(&self, fd: RawFd, buf: &mut [u8]) -> Result<usize>;
@@ -606,12 +642,15 @@ impl ServerOsApi for ServerOsInputOutput {
                     .to_anyhow()
                     .with_context(err_context)?
                     .insert(terminal_id, None);
+                let session_env = self.get_session_environment();
+                eprintln!("[spawn_terminal] Using session environment: {:?}", session_env);
                 spawn_terminal(
                     terminal_action,
                     orig_termios.clone(),
                     quit_cb,
                     default_editor,
                     terminal_id,
+                    session_env,
                 )
                 .and_then(|(pid_primary, pid_secondary)| {
                     self.terminal_id_to_raw_fd
@@ -852,6 +891,7 @@ impl ServerOsApi for ServerOsInputOutput {
         quit_cb: Box<dyn Fn(PaneId, Option<i32>, RunCommand) + Send>, // u32 is the exit status
     ) -> Result<(RawFd, RawFd)> {
         let default_editor = None; // no need for a default editor when running an explicit command
+        let session_env = self.get_session_environment();
         self.orig_termios
             .lock()
             .to_anyhow()
@@ -862,6 +902,7 @@ impl ServerOsApi for ServerOsInputOutput {
                     quit_cb,
                     default_editor,
                     terminal_id,
+                    session_env,
                 )
             })
             .and_then(|(pid_primary, pid_secondary)| {
@@ -902,6 +943,17 @@ impl ServerOsApi for ServerOsInputOutput {
             }
         }
     }
+    fn update_session_environment(&self, env: HashMap<String, Option<String>>) {
+        if let Ok(mut session_env) = self.session_environment.lock() {
+            session_env.extend(env);
+        }
+    }
+}
+
+impl ServerOsInputOutput {
+    pub fn get_session_environment(&self) -> HashMap<String, Option<String>> {
+        self.session_environment.lock().unwrap().clone()
+    }
 }
 
 impl Clone for Box<dyn ServerOsApi> {
@@ -921,6 +973,7 @@ pub fn get_server_os_input() -> Result<ServerOsInputOutput, nix::Error> {
         client_senders: Arc::new(Mutex::new(HashMap::new())),
         terminal_id_to_raw_fd: Arc::new(Mutex::new(BTreeMap::new())),
         cached_resizes: Arc::new(Mutex::new(None)),
+        session_environment: Arc::new(Mutex::new(HashMap::new())),
     })
 }
 

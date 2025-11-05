@@ -200,6 +200,9 @@ pub fn zellij_server_listener(
                                     }
                                 }
                             },
+                            Some(ServerToClientMsg::SessionEnv { .. }) => {
+                                // SessionEnv is only used by the showenv command, ignore in web client
+                            },
                             None => {
                                 if unknown_message_count >= 1000 {
                                     log::error!("Error: Received more than 1000 consecutive unknown server messages, disconnecting.");

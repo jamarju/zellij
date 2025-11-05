@@ -1,0 +1,28 @@
+---
+source: src/tests/e2e/cases.rs
+expression: last_snapshot
+---
+ Zellij (e2e-test)  Tab #1 
+┌ Pane #1 ─────────────────────────────────────────────────┐┌ Pane #2 ─────────────────────────────────────────────────┐
+│$ echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"                     ││$ echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"                     │
+│SSH_AUTH_SOCK=                                            ││SSH_AUTH_SOCK=/tmp/test_agent_socket                      │
+│$ echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK"                     ││$ █                                                       │
+│SSH_AUTH_SOCK=                                            ││                                                          │
+│$ /usr/src/zellij/x86_64-unknown-linux-musl/release/zellij││                                                          │
+│ showenv SSH_AUTH_SOCK                                    ││                                                          │
+│SSH_AUTH_SOCK=/tmp/test_agent_socket                      ││                                                          │
+│$ /usr/src/zellij/x86_64-unknown-linux-musl/release/zellij││                                                          │
+│ showenv -s SSH_AUTH_SOCK                                 ││                                                          │
+│SSH_AUTH_SOCK="/tmp/test_agent_socket"; export SSH_AUTH_SO││                                                          │
+│CK;                                                       ││                                                          │
+│$                                                         ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+│                                                          ││                                                          │
+└──────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
+ Ctrl + <p> PANE   n  New  ←↓↑→  Move  x  Close  c  Rename  f  Fullscreen  Alt f  Floating  ...

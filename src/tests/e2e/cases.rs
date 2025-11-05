@@ -2849,3 +2849,171 @@ pub fn watcher_client_functionality() {
     assert_snapshot!(main_client_snapshot);
     assert_snapshot!(watcher_snapshot);
 }
+
+#[test]
+#[ignore]
+pub fn environment_variables_are_updated_on_attach() {
+    // Test that environment variables set OUTSIDE zellij are captured on attach
+    // and applied to new panes created INSIDE zellij
+    let fake_win_size = Size {
+        cols: 120,
+        rows: 24,
+    };
+    let mut test_attempts = 10;
+    let last_snapshot = loop {
+        RemoteRunner::kill_running_sessions(fake_win_size);
+        let mut runner = RemoteRunner::new(fake_win_size)
+            .add_step(Step {
+                name: "Wait for zellij to start",
+                instruction: |remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.status_bar_appears()
+                        && remote_terminal.cursor_position_is(3, 2)
+                },
+            })
+            .add_step(Step {
+                name: "Check SSH_AUTH_SOCK is initially empty",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.send_key(b"echo \"SSH_AUTH_SOCK=$SSH_AUTH_SOCK\"\n");
+                    true
+                },
+            })
+            .add_step(Step {
+                name: "Wait for initial check to complete",
+                instruction: |remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.cursor_position_is(3, 4)
+                },
+            })
+            .add_step(Step {
+                name: "Detach from session",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    let mut step_is_complete = false;
+                    if remote_terminal.status_bar_appears() {
+                        remote_terminal.send_key(&SESSION_MODE);
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        remote_terminal.send_key(&DETACH_IN_SESSION_MODE);
+                        step_is_complete = true;
+                    }
+                    step_is_complete
+                },
+            })
+            .add_step(Step {
+                name: "Set SSH_AUTH_SOCK in outer shell",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    let mut step_is_complete = false;
+                    if !remote_terminal.status_bar_appears() {
+                        // we're detached, in the outer SSH shell
+                        remote_terminal.send_key(b"export SSH_AUTH_SOCK=/tmp/test_agent_socket\n");
+                        step_is_complete = true;
+                    }
+                    step_is_complete
+                },
+            })
+            .add_step(Step {
+                name: "Attach back to session",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    let mut step_is_complete = false;
+                    if !remote_terminal.status_bar_appears() {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        remote_terminal.attach_to_original_session();
+                        step_is_complete = true;
+                    }
+                    step_is_complete
+                },
+            })
+            .add_step(Step {
+                name: "Wait for reattach",
+                instruction: |remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.status_bar_appears()
+                        && remote_terminal.cursor_position_is(3, 4)
+                },
+            })
+            .add_step(Step {
+                name: "Check SSH_AUTH_SOCK is still empty in existing shell after reattach",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.send_key(b"echo \"SSH_AUTH_SOCK=$SSH_AUTH_SOCK\"\n");
+                    true
+                },
+            })
+            .add_step(Step {
+                name: "Wait for second check to complete",
+                instruction: |remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.cursor_position_is(3, 6)
+                },
+            })
+            .add_step(Step {
+                name: "Check showenv in first pane",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.showenv("SSH_AUTH_SOCK", false);
+                    true
+                },
+            })
+            .add_step(Step {
+                name: "Wait for showenv output",
+                instruction: |remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.cursor_position_is(3, 8)
+                },
+            })
+            .add_step(Step {
+                name: "Check showenv -s in first pane",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.showenv("SSH_AUTH_SOCK", true);
+                    true
+                },
+            })
+            .add_step(Step {
+                name: "Wait for showenv -s output",
+                instruction: |remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.cursor_position_is(3, 10)
+                },
+            })
+            .add_step(Step {
+                name: "Open a new pane",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    let mut step_is_complete = false;
+                    if remote_terminal.status_bar_appears() {
+                        remote_terminal.send_key(&PANE_MODE);
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        remote_terminal.send_key(&SPLIT_RIGHT_IN_PANE_MODE);
+                        step_is_complete = true;
+                    }
+                    step_is_complete
+                },
+            })
+            .add_step(Step {
+                name: "Verify new pane has environment variable",
+                instruction: |mut remote_terminal: RemoteTerminal| -> bool {
+                    let mut step_is_complete = false;
+                    if remote_terminal.cursor_position_is(63, 2) {
+                        // new pane is focused
+                        remote_terminal.send_key(b"echo \"SSH_AUTH_SOCK=$SSH_AUTH_SOCK\"\n");
+                        step_is_complete = true;
+                    }
+                    step_is_complete
+                },
+            })
+            .add_step(Step {
+                name: "Wait for echo output in new pane",
+                instruction: |remote_terminal: RemoteTerminal| -> bool {
+                    remote_terminal.cursor_position_is(63, 4)
+                },
+            });
+        runner.run_all_steps();
+        let last_snapshot = runner.take_snapshot_after(Step {
+            name: "Verify new pane has the env var from outside",
+            instruction: |remote_terminal: RemoteTerminal| -> bool {
+                // Verify both panes show the new value
+                remote_terminal.snapshot_contains("SSH_AUTH_SOCK=/tmp/test_agent_socket")
+                    && remote_terminal.cursor_position_is(63, 4)
+            },
+        });
+        if runner.test_timed_out && test_attempts > 0 {
+            test_attempts -= 1;
+            continue;
+        } else {
+            break last_snapshot;
+        }
+    };
+
+    let last_snapshot = account_for_races_in_snapshot(last_snapshot);
+    assert_snapshot!(last_snapshot);
+}

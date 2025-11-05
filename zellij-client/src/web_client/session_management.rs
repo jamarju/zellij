@@ -126,6 +126,7 @@ fn spawn_new_session(
         max_panes: None,
         force_run_layout_commands: false,
         cwd: None,
+        environment: std::collections::HashMap::new(), // web clients don't have environment variables
     };
     let is_web_client = true;
 
@@ -166,6 +167,7 @@ fn ipc_pipe_and_first_message_for_existing_session(
         max_panes: None,
         force_run_layout_commands: false,
         cwd: None,
+        environment: std::collections::HashMap::new(), // web clients don't have environment variables
     };
     let is_web_client = true;
 

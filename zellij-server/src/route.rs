@@ -1779,6 +1779,9 @@ pub(crate) fn route_thread_main(
                             let _ =
                                 to_server.send(ServerInstruction::FailedToStartWebServer(error));
                         },
+                        ClientToServerMsg::QuerySessionEnv => {
+                            let _ = to_server.send(ServerInstruction::QuerySessionEnv(client_id));
+                        },
                     }
                     Ok(should_break)
                 };
